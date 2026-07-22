@@ -5,6 +5,13 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from tenacity import (
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
+
 from pydantic import BaseModel
 
 JST = timezone(timedelta(hours=9))
@@ -544,11 +551,22 @@ def build_user_prompt(
 # ============================================================
 
 
+def _is_rate_limit(e: BaseException) -> bool:
+    """429 / RESOURCE_EXHAUSTED / quota 系エラーを判定"""
+    msg = str(e).lower()
+    return any(kw in msg for kw in ("429", "resource_exhausted", "quota exceeded", "rate_limit"))
+
+
+@retry(
+    retry=retry_if_exception(_is_rate_limit),
+    wait=wait_exponential_jitter(initial=5, max=120, jitter=5),
+    stop=stop_after_attempt(5),
+)
 def call_analysis(
     api_key: str,
     user_prompt: str,
     stats: Dict[str, Any],
-    model_name: str = "gemini-3.5-flash",
+    model_name: str = "gemini-3.6-flash",
 ) -> DailyReport:
     """Gemini APIを呼び出し、構造化レポートを取得。
 
@@ -556,7 +574,7 @@ def call_analysis(
         api_key: Gemini API キー
         user_prompt: build_user_prompt で生成したプロンプト
         stats: compute_stats の戻り値（参照用、未使用）
-        model_name: Gemini モデル名（デフォルト gemini-3.5-flash）
+        model_name: Gemini モデル名（デフォルト gemini-3.6-flash）
 
     Returns:
         DailyReport インスタンス（response.parsed から直接）

@@ -37,7 +37,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--category", required=True, help="分析カテゴリ名")
     p.add_argument("--date", help="分析対象日 (YYYY-MM-DD, デフォルト=今日JST)")
     p.add_argument("-o", "--output", help="出力HTMLファイルパス")
-    p.add_argument("--model", default="gemini-3.5-flash", help="Gemini モデル名")
+    p.add_argument("--model", default="gemini-3.6-flash", help="Gemini モデル名")
     p.add_argument("--dry-run", action="store_true", help="プロンプトを表示して終了（APIは呼ばない）")
     return p.parse_args()
 
