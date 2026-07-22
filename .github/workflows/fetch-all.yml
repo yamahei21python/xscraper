@@ -10,6 +10,10 @@ on:
         description: 'Fetch All をスキップ（レポート生成のみ）'
         type: boolean
         default: false
+      days_back:
+        description: 'レポート生成対象の過去日数（0=今日のみ, 7=過去1週間）'
+        type: number
+        default: 0
 
 # 多重実行時の R2 書き込み競合を防止する設定
 concurrency:
@@ -74,26 +78,42 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DAYS_BACK: ${{ inputs.days_back || '0' }}
         run: |
-          # users.yaml からカテゴリ名の一覧を取得 (キーをスペース区切りで抽出)
-          CATEGORIES=$(python -c "import yaml; print(' '.join(yaml.safe_load(open('config/users.yaml'))['categories'].keys()))")
+          # Python で日付リスト & 今日の日付を生成
+          eval "$(python3 -c "
+          from datetime import datetime, timedelta, timezone
+          import os
+          JST = timezone(timedelta(hours=9))
+          today = datetime.now(JST)
+          days_back = int(os.environ.get('DAYS_BACK', '0'))
+          dates = [(today - timedelta(days=d)).strftime('%Y-%m-%d') for d in range(days_back, -1, -1)]
+          print(f'export TODAY={today.strftime(\"%Y-%m-%d\")}')
+          print(f'export DATE_LIST={\" \".join(dates)}')
+          ")"
           
-          # JST基準の今日の日付文字列を取得
-          DATE_STR=$(python -c "from datetime import datetime, timedelta, timezone; JST = timezone(timedelta(hours=9)); print(datetime.now(JST).strftime('%Y-%m-%d'))")
+          # users.yaml からカテゴリ名一覧
+          CATEGORIES=$(python3 -c "import yaml; print(' '.join(yaml.safe_load(open('config/users.yaml'))['categories'].keys()))")
           
-          for cat in $CATEGORIES; do
-            echo "Running analysis for category: $cat"
-            REPORT_FILE="report_${cat}_${DATE_STR}.html"
-            
-            # analyze.py の実行 (出力HTMLパスを指定)
-            python analyze.py --db data/xscraper.db --category "$cat" --date "$DATE_STR" -o "$REPORT_FILE"
-            
-            if [ -f "$REPORT_FILE" ]; then
-              # 1. 履歴用レポート (xscraper/reports/カテゴリ名/YYYY-MM-DD.html) のアップロード
-              aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/${DATE_STR}.html" --endpoint-url "$ENDPOINT"
-              # 2. 最新レポート (xscraper/reports/カテゴリ名/latest.html) のアップロード (公開URL固定用)
-              aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/latest.html" --endpoint-url "$ENDPOINT"
-            else
-              echo "Warning: Report file not generated for category: $cat"
-            fi
+          echo "Target dates: $DATE_LIST"
+          echo "Categories: $CATEGORIES"
+          
+          for date_str in $DATE_LIST; do
+            echo "=== Processing date: $date_str ==="
+            for cat in $CATEGORIES; do
+              echo "  Running analysis for category: $cat"
+              REPORT_FILE="report_${cat}_${date_str}.html"
+              
+              python analyze.py --db data/xscraper.db --category "$cat" --date "$date_str" -o "$REPORT_FILE"
+              
+              if [ -f "$REPORT_FILE" ]; then
+                aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/${date_str}.html" --endpoint-url "$ENDPOINT"
+                # 今日の日付のみ latest.html も更新
+                if [ "$date_str" = "$TODAY" ]; then
+                  aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/latest.html" --endpoint-url "$ENDPOINT"
+                fi
+              else
+                echo "  Warning: No data for $cat / $date_str"
+              fi
+            done
           done
