@@ -1,0 +1,90 @@
+name: Fetch All & Generate Reports
+
+on:
+  schedule:
+    # 毎日 UTC 14:00 (JST 23:00)
+    - cron: '0 14 * * *'
+  workflow_dispatch: # 手動実行
+
+# 多重実行時の R2 書き込み競合を防止する設定
+concurrency:
+  group: xscraper-execution
+  cancel-in-progress: false
+
+env:
+  R2_BUCKET: xscraper-data # R2のバケット名
+  AWS_DEFAULT_REGION: us-east-1
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create data directory
+        run: mkdir -p data
+
+      - name: Download DB from Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+        run: |
+          aws s3 cp s3://${{ env.R2_BUCKET }}/db/xscraper.db data/xscraper.db --endpoint-url "$ENDPOINT" || echo "Database not found on R2. A new one will be created."
+
+      - name: Run Fetch All
+        env:
+          APIFY_API_KEY: ${{ secrets.APIFY_API_KEY }}
+        run: |
+          python main.py --fetch-all --db data/xscraper.db
+
+      - name: Upload DB to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+        run: |
+          aws s3 cp data/xscraper.db s3://${{ env.R2_BUCKET }}/db/xscraper.db --endpoint-url "$ENDPOINT"
+
+      - name: Run Report Generation and Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          # users.yaml からカテゴリ名の一覧を取得 (キーをスペース区切りで抽出)
+          CATEGORIES=$(python -c "import yaml; print(' '.join(yaml.safe_load(open('config/users.yaml'))['categories'].keys()))")
+          
+          # JST基準の今日の日付文字列を取得
+          DATE_STR=$(python -c "from datetime import datetime, timedelta, timezone; JST = timezone(timedelta(hours=9)); print(datetime.now(JST).strftime('%Y-%m-%d'))")
+          
+          for cat in $CATEGORIES; do
+            echo "Running analysis for category: $cat"
+            REPORT_FILE="report_${cat}_${DATE_STR}.html"
+            
+            # analyze.py の実行 (出力HTMLパスを指定)
+            python analyze.py --db data/xscraper.db --category "$cat" --date "$DATE_STR" -o "$REPORT_FILE"
+            
+            if [ -f "$REPORT_FILE" ]; then
+              # 1. 履歴用レポート (reports/カテゴリ名/YYYY-MM-DD.html) のアップロード
+              aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/reports/${cat}/${DATE_STR}.html" --endpoint-url "$ENDPOINT"
+              # 2. 最新レポート (reports/カテゴリ名/latest.html) のアップロード (公開URL固定用)
+              aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/reports/${cat}/latest.html" --endpoint-url "$ENDPOINT"
+            else
+              echo "Warning: Report file not generated for category: $cat"
+            fi
+          done
