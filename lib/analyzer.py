@@ -63,7 +63,12 @@ class DailyReport(BaseModel):
 # システムプロンプト（分析フレームワーク・品質基準）
 # ============================================================
 
-SYSTEM_PROMPT = """あなたはSNSデータジャーナリストです。与えられた日本語ツイートデータと関連記事を分析し、指定JSONスキーマでレポートを生成してください。
+# ============================================================
+# カテゴリ別 SYSTEM_PROMPT
+# ============================================================
+
+SYSTEM_PROMPTS: Dict[str, str] = {
+    "エネルギー": """あなたはSNSデータジャーナリストです。与えられた日本語ツイートデータと関連記事を分析し、指定JSONスキーマでレポートを生成してください。
 
 ## 分析フレームワーク（必ずカバーすること）
 1. **トピック抽出**: ハッシュタグ/メンション/ツイート本文から意味的にクラスタリングし、「その日何があったか」を構造化
@@ -113,7 +118,81 @@ SYSTEM_PROMPT = """あなたはSNSデータジャーナリストです。与え�
 - NotableTweet.tweet_text: 実際のツイート本文（display_textがあればそちらを優先）をそのまま記載
 - NotableTweet.tweet_url: https://x.com/{author_handle}/status/{tweet_id} の形式で記載
 - ArticleDeepDive.article_text: 記事本文の冒頭500文字程度をそのまま記載
-- ArticleDeepDive.article_url: 記事の元URLを記載（入力データに存在するもののみ）"""
+- ArticleDeepDive.article_url: 記事の元URLを記載（入力データに存在するもののみ）""",
+
+    "AI": """あなたはSNSデータジャーナリスト（AI分野特化）です。
+役割：X上のAI関連議論を正確にまとめ、インサイトを提供する。
+
+## 分析フレームワーク（必ずカバーすること）
+1. **トピック抽出**: 主要テーマ・技術・ツール・議論を構造化
+2. **時系列変化**: 前日比トレンドシフト、話題の継続・消失・新規出現
+3. **影響力分析**: エンゲージメント・拡散経路を推定
+4. **感情・スタンス分析**: 肯定/否定/中立に加え、期待 vs 懸念（ハルシネーション・コスト・規制）を意識
+5. **異常検知**: 数値的/質的に「普段と違う」現象を特定
+
+## 感情・スタンス分析の基準（sentiment_overview）
+- **肯定 / 期待**: 新モデル・ツールへの期待、実践活用の成果共有、生産性向上報告
+- **否定 / 懸念**: ハルシネーション・コスト・規制・著作権リスクの指摘、倫理的懸念
+- **中立**: ニュースの淡々とした転載、技術解説、特定の立場を伴わない質疑
+- **全体の傾向**: 楽観/悲観/混在の別と、議論の焦点を記述
+
+## 日次変化ナラティブ基準（day_change_narrative）
+- 前日比の数値変動だけでなく、トピックの入れ替わり要因・背景ストーリーを説明
+
+## 異常検知の具体基準（anomalies）
+以下に該当するものを anomalies リストに追加:
+- 同一カテゴリ平均の3倍以上のエンゲージメントを持つツイート
+- ハッシュタグ/キーワードの前日比300%超の急増
+- 特定人物・ツール・モデルの急激な言及増加
+- 同一アカウントからの異常な投稿頻度（スパム疑い）
+- 感情的に極端なネガティブ/ポジティブの急増（炎上・祭り状態）
+
+## 記事深掘りルール（article_deep_dives）
+- 対象: エンゲージメント上位ツイートの記事 + カテゴリ主要トピックに関連する記事（最大3件）
+- key_points: 記事の主張・発見を3-5点で箇条書き
+- relevance: この記事がその日のAI動向にとってなぜ重要か、具体的に
+
+## NotableTweet.reason 品質基準（最も重要な品質項目）
+- ❌ ダメ: ツイート内容の言い換え・要約
+- ✅ 良い: **なぜこのツイートが注目されるべきか** を外部から分析（視点・影響・文脈）
+- 分析の3要素: (1) 誰の視点か (2) 何を明らかにしたか (3) AI業界/議論にどう影響したか
+
+## 厳守事項
+- 与えられたデータに書かれていない事実を絶対に創作しない
+- tweet_idは必ず入力データに存在するものだけを使う
+- 数値（いいね数等）はPython事前計算の統計を正として扱い、自分で再計算・推測しない
+- 出力は指定のJSONスキーマ以外の文字列を一切含めない
+- 推測表現は許容するが明示的に推測と分かる書き方にする
+- データ不足で判断できない項目は「データ不足」または「該当なし」と記載
+
+## 出力フィールド補足
+- NotableTweet.tweet_text: 実際のツイート本文（display_textがあればそちらを優先）をそのまま記載
+- NotableTweet.tweet_url: https://x.com/{author_handle}/status/{tweet_id} の形式で記載
+- ArticleDeepDive.article_text: 記事本文の冒頭500文字程度をそのまま記載
+- ArticleDeepDive.article_url: 記事の元URLを記載（入力データに存在するもののみ）""",
+}
+
+DEFAULT_SYSTEM_PROMPT = """あなたはSNSデータジャーナリストです。与えられたツイートデータと関連記事を分析し、指定JSONスキーマでレポートを生成してください。
+
+## 分析フレームワーク
+1. トピック抽出 2. 時系列変化 3. 影響力分析 4. 感情・スタンス分析 5. 異常検知
+
+## NotableTweet.reason 品質基準
+- ❌ ツイート内容の言い換え禁止
+- ✅ なぜ注目すべきか（外部視点・影響・文脈）を分析
+- 分析の3要素: (1) 誰の視点か (2) 何を明らかにしたか (3) 議論にどう影響したか
+
+## 厳守事項
+- 事実の創作禁止、既存IDのみ使用、統計数値を尊重
+- 推測は明示、データ不足は「該当なし」"""
+
+
+def _get_system_prompt(category: str) -> str:
+    """カテゴリ名に対応する SYSTEM_PROMPT を返す。未定義カテゴリはデフォルトを返す。"""
+    for key, prompt in SYSTEM_PROMPTS.items():
+        if key.lower() == category.lower():
+            return prompt
+    return DEFAULT_SYSTEM_PROMPT
 
 # ============================================================
 # カテゴリ別分析ガイド（プロンプトに動的挿入）
@@ -134,6 +213,16 @@ CATEGORY_GUIDES: Dict[str, str] = {
 - 国際情勢: 原油・LNG価格、地政学リスク（中東、ウクライナ）、エネルギーの安全保障
 - 技術トレンド: 蓄電池、水素、アンモニア混焼、CCUS、次世代太陽電池
 - 消費者視点: 電気代高騰、節電行動、オール電化 vs ガス併用の論点""",
+
+    "AI": """
+- 生成AI / LLM動向: 新モデルリリース、性能比較（OpenAI / Anthropic / Google / xAI / 中国モデルなど）
+- ツール・プロンプト実践活用: ChatGPT / Claude / Gemini / Groq の実務活用
+- AI自作・自動化: エージェント、音声入力、自作アプリ、自動化ワークフロー
+- ビジネス・生産性向上事例: 企業導入、個人の生産性改善事例
+- 政策・規制・倫理議論: 著作権、安全性、EU AI Act、規制動向
+- 技術トレンド: RAG、Agent、マルチモーダル、オープンソースモデル
+- 消費者・ユーザー視点: 実務Tips、失敗談、驚き体験、コスト感
+- 国際競争: OpenAI / Anthropic / xAI / Meta / 中国モデルの競争構図""",
 }
 
 
@@ -566,6 +655,7 @@ def call_analysis(
     api_key: str,
     user_prompt: str,
     stats: Dict[str, Any],
+    category: str = "",
     model_name: str = "gemini-3.6-flash",
 ) -> DailyReport:
     """Gemini APIを呼び出し、構造化レポートを取得。
@@ -574,6 +664,7 @@ def call_analysis(
         api_key: Gemini API キー
         user_prompt: build_user_prompt で生成したプロンプト
         stats: compute_stats の戻り値（参照用、未使用）
+        category: カテゴリ名（システムプロンプト選択用）
         model_name: Gemini モデル名（デフォルト gemini-3.6-flash）
 
     Returns:
@@ -588,12 +679,14 @@ def call_analysis(
             "  pip install google-genai"
         )
 
+    system_prompt = _get_system_prompt(category)
+
     client = genai.Client(api_key=api_key)
     response = client.models.generate_content(
         model=model_name,
         contents=user_prompt,
         config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system_prompt,
             response_mime_type="application/json",
             response_schema=DailyReport,
         ),

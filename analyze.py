@@ -103,6 +103,7 @@ def main():
             api_key=ai_cfg["api_key"],
             user_prompt=user_prompt,
             stats=stats,
+            category=args.category,
             model_name=args.model,
         )
     except ImportError as e:
