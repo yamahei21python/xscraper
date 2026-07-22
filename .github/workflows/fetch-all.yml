@@ -27,6 +27,8 @@ env:
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -117,3 +119,13 @@ jobs:
               fi
             done
           done
+
+      - name: Update keepalive status & push
+        if: ${{ always() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .keepalive
+          git add .keepalive
+          git commit -m "auto: update keepalive status [skip ci]" || echo "No changes to commit"
+          git push
