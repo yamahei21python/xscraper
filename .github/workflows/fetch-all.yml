@@ -82,17 +82,21 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DAYS_BACK: ${{ inputs.days_back || '0' }}
         run: |
-          # Python で日付リスト & 今日の日付を生成
-          eval "$(python3 -c "
+          # 日付リスト & 今日の日付を生成（eval不要の方式）
+          TODAY=$(python3 -c "
+          from datetime import datetime, timedelta, timezone
+          JST = timezone(timedelta(hours=9))
+          print(datetime.now(JST).strftime('%Y-%m-%d'))
+          ")
+          DATE_LIST=$(python3 -c "
           from datetime import datetime, timedelta, timezone
           import os
           JST = timezone(timedelta(hours=9))
           today = datetime.now(JST)
           days_back = int(os.environ.get('DAYS_BACK', '0'))
           dates = [(today - timedelta(days=d)).strftime('%Y-%m-%d') for d in range(days_back, -1, -1)]
-          print(f'export TODAY={today.strftime(\"%Y-%m-%d\")}')
-          print(f'export DATE_LIST={\" \".join(dates)}')
-          ")"
+          print(' '.join(dates))
+          ")
           
           # users.yaml からカテゴリ名一覧
           CATEGORIES=$(python3 -c "import yaml; print(' '.join(yaml.safe_load(open('config/users.yaml'))['categories'].keys()))")
