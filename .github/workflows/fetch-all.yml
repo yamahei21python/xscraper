@@ -4,7 +4,12 @@ on:
   schedule:
     # 毎日 UTC 14:00 (JST 23:00)
     - cron: '0 14 * * *'
-  workflow_dispatch: # 手動実行
+  workflow_dispatch:
+    inputs:
+      skip_fetch:
+        description: 'Fetch All をスキップ（レポート生成のみ）'
+        type: boolean
+        default: false
 
 # 多重実行時の R2 書き込み競合を防止する設定
 concurrency:
@@ -46,12 +51,16 @@ jobs:
           aws s3 cp s3://${{ env.R2_BUCKET }}/xscraper/db/xscraper.db data/xscraper.db --endpoint-url "$ENDPOINT" || echo "Database not found on R2. A new one will be created."
 
       - name: Run Fetch All
+        # schedule (cron) の場合は常時実行, workflow_dispatch の場合は skip_fetch 入力に従う
+        if: ${{ github.event_name != 'workflow_dispatch' || ! inputs.skip_fetch }}
         env:
           APIFY_API_KEY: ${{ secrets.APIFY_API_KEY }}
         run: |
           python main.py --fetch-all --db data/xscraper.db
 
       - name: Upload DB to Cloudflare R2
+        # Fetch 実行時のみアップロード
+        if: ${{ github.event_name != 'workflow_dispatch' || ! inputs.skip_fetch }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
