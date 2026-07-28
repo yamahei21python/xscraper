@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from lib.config import load_config, ConfigError
-from lib.tweet_scraper import TweetScraper, DateValidationError
+from lib.tweet_scraper import TweetScraper, DateValidationError, MAX_SEARCH_DAYS
 from lib.colorful_tenacity import print_step, print_ok, print_err, print_warn
 from lib.models import Tweet
 from lib import categories
@@ -127,7 +127,6 @@ def main():
     if args.fetch_all:
         from lib.config import DATA_DIR, DEFAULT_DB_PATH
         from lib.db import Database
-        from lib.tweet_scraper import TweetScraper, DateValidationError, MAX_SEARCH_DAYS
 
         cfg = load_config()
         db_path = args.db or DEFAULT_DB_PATH

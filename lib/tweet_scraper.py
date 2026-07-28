@@ -123,7 +123,7 @@ class TweetScraper:
         cap = max_items or 20000
         run_input = {
             "searchTerms": [sq],
-            "maxItems": cap, "maxTweets": cap, "sort": "Latest",
+            "maxItems": cap, "maxTweets": cap, "sort": "Top",
         }
         return self._client.run_sync(run_input) or []
 
@@ -174,42 +174,42 @@ class TweetScraper:
         # 4. スマート再帰細分化
         all_rows: List[Dict[str, Any]] = []
 
+        MIN_SLICE = 900           # 最小スライス幅（15min）
+
+        def _sub_width(span: int) -> int | None:
+            """CAP時: 現在幅→細分化幅。6h→1h→0.5h→0.25h"""
+            if span > 3600:   return 3600   # 6h→1h
+            if span > 1800:   return 1800   # 1h→0.5h
+            if span > 900:    return 900    # 0.5h→0.25h
+            return None                     # 最小到達
+
         def _refine(ts: int, te: int, label: str):
-            """1スライス実行 + 最古ツイート時刻まで遡る再帰。"""
+            """1スライス実行 + Top対応: CAP時は水平細分化再帰。"""
             rows = self._run_slice_query(user, query, ts, te, max_items, include_rts)
             n = len(rows)
             all_rows.extend(rows)
             print_step("Got", f"[{label}] {n}件", "✅" if n else "⬜")
 
             if n < 10:
-                return  # CAP未達 → ここにはもうない
+                return  # CAP未達 → OK
 
-            # CAP時: 最古ツイート時刻を探す
-            timestamps = []
-            for r in rows:
-                created = r.get("createdAt") or r.get("created_at")
-                if created:
-                    if isinstance(created, str):
-                        try:
-                            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-                            timestamps.append(dt.timestamp())
-                        except Exception:
-                            pass
-                    else:
-                        timestamps.append(created)
+            span = te - ts
+            sub = _sub_width(span)
+            if sub is None or sub >= span:
+                return
 
-            if not timestamps:
-                return  # timestampなし → 分割不能
+            subs = []
+            cur = ts
+            while cur < te:
+                nxt = min(cur + sub, te)
+                subs.append((cur, nxt))
+                cur = nxt
+            if len(subs) <= 1:
+                return
 
-            earliest = min(timestamps)
-            gap = earliest - ts
-
-            if gap < 60:
-                return  # ギャップ1分未満 → ストップ
-
-            # start〜最古ツイート時刻の間を再帰
-            print_step("Refine", f"[{label}] {n}件CAP → 遡行{gap/3600:.1f}h", "🔴")
-            _refine(ts, int(earliest), f"{label}_gap")
+            print_step("Refine", f"[{label}] {n}件CAP → {len(subs)}×{sub//60}分スライス", "🔴")
+            for i, (s_start, s_end) in enumerate(subs, 1):
+                _refine(s_start, s_end, f"{label}_s{i}")
 
         # 4a. 初期スライス実行
         for sl in slices:
@@ -225,7 +225,7 @@ class TweetScraper:
                 cap2 = max_items or 20000
                 rows = self._client.run_sync({
                     "searchTerms": [sq], "maxItems": cap2,
-                    "maxTweets": cap2, "sort": "Latest",
+                    "maxTweets": cap2, "sort": "Top",
                 }) or []
                 if rows:
                     all_rows.extend(rows)
@@ -295,6 +295,9 @@ class TweetScraper:
         if not tweets:
             print_warn("該当なし")
             return []
+
+        # --- 日付降順ソート (sort:"Top"対応) ---
+        tweets.sort(key=lambda t: t.created_at, reverse=True)
 
         # --- 記事取得 ---
         all_urls: set[str] = set()
