@@ -107,13 +107,19 @@ jobs:
           for date_str in $DATE_LIST; do
             echo "=== Processing date: $date_str ==="
             for cat in $CATEGORIES; do
-              echo "  Running analysis for category: $cat"
+              R2_PATH="${cat}/${date_str}.html"
+              # 既存レポート有無チェック（API節約）
+              if aws s3 ls "s3://${{ env.R2_BUCKET }}/xscraper/reports/${R2_PATH}" --endpoint-url "$ENDPOINT" > /dev/null 2>&1; then
+                echo "  Skipping $cat/$date_str (already exists on R2)"
+                continue
+              fi
+              echo "  Generating report for: $cat / $date_str"
               REPORT_FILE="report_${cat}_${date_str}.html"
               
               python analyze.py --db data/xscraper.db --category "$cat" --date "$date_str" -o "$REPORT_FILE"
               
               if [ -f "$REPORT_FILE" ]; then
-                aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/${date_str}.html" --endpoint-url "$ENDPOINT"
+                aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${R2_PATH}" --endpoint-url "$ENDPOINT"
                 # 今日の日付のみ latest.html も更新
                 if [ "$date_str" = "$TODAY" ]; then
                   aws s3 cp "$REPORT_FILE" "s3://${{ env.R2_BUCKET }}/xscraper/reports/${cat}/latest.html" --endpoint-url "$ENDPOINT"
